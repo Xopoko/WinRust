@@ -1,0 +1,106 @@
+name: Fork updates
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'scripts/fork/client/**'
+
+permissions: {}
+concurrency:
+  group: fork-updates
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.repository == 'Xopoko/WinRust' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      source: ${{ steps.merge.outputs.source }}
+      candidate: ${{ steps.merge.outputs.candidate }}
+      date: ${{ steps.merge.outputs.date }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: merge
+        run: |
+          export MERGE_DATE=$(date -u +%FT%TZ)
+          echo "date=$MERGE_DATE" >> "$GITHUB_OUTPUT"
+          bash scripts/fork/candidate.sh plan
+      - if: steps.merge.outputs.candidate != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: fork-source
+          path: ${{ runner.temp }}/source.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  windows:
+    needs: plan
+    if: needs.plan.outputs.candidate != ''
+    strategy:
+      fail-fast: false
+      matrix:
+        task: [build, test]
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions: {}
+    env:
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      RUST_TEST_THREADS: '1'
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: fork-source
+      - name: Extract the exact candidate
+        run: tar -xf source.tar
+      - name: Build or test installed components
+        shell: pwsh
+        run: |
+          $packages = @('topbar', 'rust-explorer', 'rust-settings', 'rs-wallpaper',
+              'oxid-settings', 'reshell', 'rs-shell', 'rusty-lyrics', 'view-bar-spotify')
+          $flags = foreach ($name in $packages) { '-p'; $name }
+          if ('${{ matrix.task }}' -eq 'test') {
+              cargo test --locked --no-fail-fast @flags -p winrust-common -p winrust-picker
+          } else {
+              cargo build --locked --release --bins @flags
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+              New-Item -ItemType Directory -Path package | Out-Null
+              foreach ($name in $packages) {
+                  Copy-Item -LiteralPath "target/release/$name.exe" -Destination package
+              }
+          }
+      - if: matrix.task == 'build'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: winrust-x64-${{ needs.plan.outputs.candidate }}
+          path: package/*.exe
+          retention-days: 30
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, windows]
+    if: needs.plan.outputs.candidate != github.sha && needs.plan.outputs.candidate != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+      - name: Publish only the tested merge, without force
+        env:
+          EXPECTED_SOURCE: ${{ needs.plan.outputs.source }}
+          EXPECTED_COMMIT: ${{ needs.plan.outputs.candidate }}
+          MERGE_DATE: ${{ needs.plan.outputs.date }}
+        run: bash scripts/fork/candidate.sh publish

@@ -29,6 +29,7 @@ permissions:
 
 jobs:
   build:
+    if: github.repository != 'Xopoko/WinRust' || github.event_name != 'push'
     name: ${{ matrix.name }}
     timeout-minutes: 45
     strategy:
