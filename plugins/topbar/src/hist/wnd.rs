@@ -139,20 +139,16 @@ pub(super) unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LP
             match acted_hit(x, y) {
                 Some(Hit::Close) => close_panel(),
                 Some(Hit::Clear) => {
-                    HIST.with_borrow_mut(clear);
-                    resize_and_repaint(hw);
+                    edit(hw, clear);
                 }
                 Some(Hit::Remove(i)) => {
-                    HIST.with_borrow_mut(|v| remove(v, i));
-                    resize_and_repaint(hw);
+                    edit(hw, |v| remove(v, i));
                 }
                 Some(Hit::Protect(i)) => {
-                    HIST.with_borrow_mut(|v| toggle_protection(v, i));
-                    resize_and_repaint(hw);
+                    edit(hw, |v| toggle_protection(v, i));
                 }
                 Some(Hit::Pin(i)) => {
-                    HIST.with_borrow_mut(|v| toggle_pin(v, i));
-                    resize_and_repaint(hw);
+                    edit(hw, |v| toggle_pin(v, i));
                 }
                 Some(Hit::Card(i)) => paste_index(i),
                 Some(Hit::Search) | None => {}
@@ -168,18 +164,15 @@ pub(super) unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LP
             if hit == Some(Hit::Search) {
                 search::context(hw, Some(POINT { x, y }));
             } else if let Some(Hit::Protect(i)) = hit {
-                HIST.with_borrow_mut(|v| toggle_protection(v, i));
-                resize_and_repaint(hw);
+                edit(hw, |v| toggle_protection(v, i));
             } else if let Some(Hit::Card(i) | Hit::Pin(i) | Hit::Remove(i)) = hit {
-                HIST.with_borrow_mut(|v| toggle_pin(v, i));
-                resize_and_repaint(hw);
+                edit(hw, |v| toggle_pin(v, i));
             }
             0
         }
         WM_MBUTTONUP => {
             if let Some(Hit::Card(i) | Hit::Pin(i) | Hit::Remove(i) | Hit::Protect(i)) = acted_hit(x, y) {
-                HIST.with_borrow_mut(|v| remove(v, i));
-                resize_and_repaint(hw);
+                edit(hw, |v| remove(v, i));
             }
             0
         }
@@ -239,3 +232,15 @@ pub(super) unsafe extern "system" fn proc(hw: HWND, msg: u32, wp: WPARAM, lp: LP
     }
 }
 
+/// A change the user makes in the panel. The pinned texts are written down when it is one of theirs.
+pub(super) unsafe fn edit(hw: HWND, change: impl FnOnce(&mut Vec<Entry>)) {
+    let pins = HIST.with_borrow_mut(|v| {
+        let before = saved::pack(v);
+        change(v);
+        Some(saved::pack(v)).filter(|now| *now != before)
+    });
+    if let Some(pins) = pins {
+        saved::write(&pins);
+    }
+    resize_and_repaint(hw);
+}

@@ -21,6 +21,10 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             if icons_only::reload() { icons_only::apply(h); }
             return 0;
         }
+        if m != WM_NULL && m == desk_arrow::msg() {
+            if wp != h as usize && desk_arrow::reload() { desk_arrow::apply(h); }
+            return 0;
+        }
         if m == WM_SETTINGCHANGE && icons_only::reload() { icons_only::apply(h); }
         // Explorer can run without topbar. Desktop labels have a separate Windows font.
         let style_changed = m == winrust_common::style::msg()
@@ -30,6 +34,7 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
         if style_changed || windows_changed {
             // the topbar switched the WinRust style or UI font: take it now (the desktop's list keeps its see-through colours)
             if style_changed { ownstyle::load(); winrust_common::style::reload(); }
+            menu::invalidate();
             if desk() {
                 ui::dark_mode();
                 desk_alpha::clear_label_cache(); fences::refresh_look();
@@ -39,9 +44,8 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                         set_desktop_spacing(list);
                         place_desk_list(list);
                     }
-                    InvalidateRect(list, ptr::null(), 1);
                 }
-                InvalidateRect(h, ptr::null(), 1);
+                redraw_desktop(h);
             } else {
                 rowicons::refresh_types();
                 thumbicons::clear_cache(); listing::pictures::clear_caches();
@@ -66,12 +70,14 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
                     // The desktop spans the virtual screen, independently of the suggested window rectangle.
                     apply_icon_size(list);
                     place_desk_list(list);
-                    InvalidateRect(list, ptr::null(), 1);
+                    redraw_desktop(h);
                 } else {
                     rescale_thumbs();
                     ui::restyle(h); // re-measures the columns at the new DPI
-                    let r = &*(lp as *const RECT);
-                    SetWindowPos(h, ptr::null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                    if !restoring_place() && lp != 0 {
+                        let r = &*(lp as *const RECT);
+                        SetWindowPos(h, ptr::null_mut(), r.left, r.top, r.right.saturating_sub(r.left), r.bottom.saturating_sub(r.top), SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
                     let mut client = RECT::default();
                     GetClientRect(h, &mut client);
                     ui::layout_children(client.right, client.bottom);
@@ -82,11 +88,14 @@ pub(crate) unsafe extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARA
             WM_SETTINGCHANGE | WM_DISPLAYCHANGE if desk() => {
                 desk::work_area_changed();
                 if m == WM_DISPLAYCHANGE {
+                    ui::set_dpi(ui::dpi_default());
+                    desk_alpha::clear_label_cache(); // resolution or monitor DPI changed: refresh the font and cached labels
+                    apply_icon_size(ST.with_borrow(|st| st.list));
                     reload_wall(); // monitors came, went or changed resolution: each one gets its picture again
                     let (vx, vy, vw, vh) = virt();
                     SetWindowPos(h, HWND_BOTTOM, vx, vy, vw, vh, SWP_NOACTIVATE); // WM_SIZE lays out
                     desk_alpha::invalidate_wallpaper(ST.with_borrow(|st| st.list));
-                    InvalidateRect(h, ptr::null(), 1);
+                    redraw_desktop(h);
                 } else if wp == SPI_SETDESKWALLPAPER as usize {
                     follow_wallpaper(h);
                 } else if wp == SPI_SETWORKAREA as usize {

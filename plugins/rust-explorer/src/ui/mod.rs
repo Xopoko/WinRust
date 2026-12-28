@@ -6,6 +6,7 @@ use super::*;
 use std::{cell::{Cell, RefCell}, collections::HashMap, path::Path};
 use windows_sys::Win32::{Graphics::Gdi::*, System::SystemInformation::GetTickCount64};
 
+mod dialog_dpi;
 mod frame;
 mod thumb_rename;
 mod list_draw;
@@ -38,6 +39,8 @@ pub(crate) mod fitted;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use dialog_dpi::*;
+pub(crate) use frame::freeze;
 pub use frame::{dark_mode, dark_title, show_painted, restyle, style_browser_list, style_list};
 pub use thumb_rename::{DETAILS_ROW_H, ROW_H, begin_rename, clamp_rename_pos, end_rename, row_height};
 pub(crate) use thumb_rename::*;
@@ -139,7 +142,7 @@ pub(crate) fn search_scope() -> crate::finding::SearchScope { SEARCH_SCOPE.get()
 pub(crate) fn set_search_scope(s: crate::finding::SearchScope) { SEARCH_SCOPE.set(s); }
 
 pub(crate) unsafe fn scope_chip_metrics(chrome: HWND, dir: &Path) -> Option<(String, i32)> {
-    if !(asking() || searching() && !recent()) { return None; }
+    if !crate::edits::show_search_scope() { return None; }
     let label = crate::finding::scope_chip_label(search_scope(), dir);
     let dc = GetDC(chrome);
     if dc.is_null() { return None; }
@@ -177,6 +180,7 @@ pub(crate) struct TabDrag { pub(crate) from: usize, pub(crate) x0: i32, pub(crat
 
 thread_local! {
     pub(crate) static SCALE: Cell<f32> = const { Cell::new(1.0) };
+    pub(crate) static DPI_GEN: Cell<u32> = const { Cell::new(0) }; // bumped whenever the DPI changes: desktop cache invalidation
     pub(crate) static HV: RefCell<HashMap<i32, (f32, u64)>> = RefCell::new(HashMap::new()); // eased hover per element: (0..1, last update)
     pub(crate) static BUSY: Cell<bool> = const { Cell::new(false) }; // something is still easing: paint another frame
     pub(crate) static HOT: Cell<i32> = const { Cell::new(NONE) };
@@ -191,6 +195,8 @@ thread_local! {
 
 }
 
+pub(crate) fn dpi_gen() -> u32 { DPI_GEN.get() }
+
 pub fn init_scale() {
     unsafe {
         let dc = GetDC(ptr::null_mut());
@@ -200,7 +206,11 @@ pub fn init_scale() {
 }
 
 pub fn set_dpi(dpi: u32) {
-    if dpi != 0 { SCALE.set(dpi as f32 / 96.0); NEW_W.set(0); }
+    if dpi != 0 {
+        if (SCALE.get() * 96.0).round() as u32 != dpi { DPI_GEN.set(DPI_GEN.get().wrapping_add(1)); } // only a real change bumps (#3837)
+        SCALE.set(dpi as f32 / 96.0);
+        NEW_W.set(0);
+    }
 }
 
 pub fn sc(v: i32) -> i32 { (v as f32 * SCALE.get()).round() as i32 }

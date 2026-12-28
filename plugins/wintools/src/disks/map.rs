@@ -82,7 +82,7 @@ pub(super) fn part(p: &PARTITION_INFORMATION_EX, v: Option<&Volume>, row: usize)
     };
     let (label, mount, fs) = v.map_or(("", "", ""), |v| (&v.label, &v.mount, &v.fs));
     let windows = std::env::var("SystemDrive").is_ok_and(|s| mount.trim_end_matches('\\').eq_ignore_ascii_case(&s));
-    let status = if windows { format!("{}, {kind}", t!("Загрузка", "Boot", ar: "التمهيد", ja: "ブート", pt: "Inicialização", zh: "启动", es: "Arranque", de: "Start", fr: "Démarrage", tr: "Önyükleme", tw: "開機", ko: "부팅", uk: "Завантаження", pl: "Rozruch")) } else { kind.into() };
+    let status = if windows { format!("{}, {kind}", t!("Загрузка", "Boot", ar: "التمهيد", ja: "ブート", pt: "Inicialização", zh: "启动", es: "Arranque", de: "Startpartition", fr: "Démarrage", tr: "Önyükleme", tw: "開機", ko: "부팅", uk: "Завантаження", pl: "Rozruch")) } else { kind.into() };
     Part { row, start: p.StartingOffset as u64, size: p.PartitionLength as u64, name: title(label, mount, p.PartitionNumber), fs: fs.into(), status }
 }
 
@@ -319,7 +319,7 @@ mod tests {
         assert!(w.iter().all(|&w| w >= 84), "{w:?}");
         // too many to give each the least width
         assert_eq!(widths(&[1, 1, 1, 1], 200, 84), [50, 50, 50, 50]);
-        assert_eq!(widths(&[], 200, 84), []);
+        assert!(widths(&[], 200, 84).is_empty());
         assert!(widths(&[5, 5], -10, 84).iter().all(|&w| w >= 0));
     }
 

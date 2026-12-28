@@ -82,6 +82,30 @@ mod tests {
     }
 
     #[test]
+    fn finished_and_closed_media_sessions_are_not_live() {
+        use super::media::{ended, live_status};
+        use windows::Media::Control::GlobalSystemMediaTransportControlsSessionPlaybackStatus as S;
+        assert!(!live_status(Some(S::Closed)) && !live_status(Some(S::Stopped)));
+        assert!(live_status(Some(S::Paused)) && live_status(Some(S::Playing)) && live_status(Some(S::Changing)) && live_status(None));
+        // a video that ended in a chat stays paused at the last millisecond: do not show it as a playable track
+        assert!(ended(false, 60_000, 60_000));
+        assert!(ended(false, 59_600, 60_000));
+        assert!(!ended(false, 12_000, 60_000));
+        assert!(!ended(true, 60_000, 60_000), "a playing track is never finished");
+        assert!(!ended(false, 0, 0), "an unknown length is not evidence of an end");
+    }
+
+    #[test]
+    fn metadata_read_failure_keeps_live_session_labels_only_for_same_session() {
+        use super::media::{props_or_keep, Media};
+        let prev = Media { title: "Track".into(), artist: "Artist".into(), playing: true, ..Default::default() };
+        assert_eq!(props_or_keep(None, Some(&prev)), ("Track".into(), "Artist".into()));
+        assert_eq!(props_or_keep(None, None), (String::new(), String::new()));
+        assert_eq!(props_or_keep(Some(("New".into(), "Band".into())), Some(&prev)), ("New".into(), "Band".into()));
+        assert_eq!(props_or_keep(Some(("New".into(), "Band".into())), None), ("New".into(), "Band".into()));
+    }
+
+    #[test]
     fn night_light_blob_round_trip() {
         let mut off = vec![0x43, 0x42, 0x01, 0x00, 0x0A, 0x02, 0x01, 0x00, 0x2A, 0x06, 0x10, 0x20, 0x30, 0x40, 0x50, 0x00, 0x2A, 0x2B, 0x0E, 0x10, 0x43, 0x42, 0x01, 0x00, 0xD0, 0x0A, 0x02, 0xC6, 0x14, 0x00, 0x00];
         off[18] = 0x13;

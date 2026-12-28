@@ -83,9 +83,8 @@ unsafe fn ensure_editor(hw: HWND) -> bool {
 }
 
 unsafe fn wake_caret(hw: HWND) {
-    CARET_ON.set(true);
+    reset_caret_timer(hw);
     if !hw.is_null() {
-        SetTimer(hw, CARET_TIMER_ID, 530, None);
         InvalidateRect(hw, null(), 0);
     }
 }

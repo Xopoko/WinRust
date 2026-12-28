@@ -163,6 +163,7 @@ pub(super) unsafe fn message(hw: HWND, k: Kind, msg: u32, wp: WPARAM, lp: LPARAM
         }
         _ => return None,
     }
+    if k == Kind::Cal && FOCUSED.get() { reset_caret_timer(hw); }
     InvalidateRect(hw, null(), 0);
     Some(0)
 }

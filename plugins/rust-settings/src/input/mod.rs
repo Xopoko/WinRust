@@ -83,7 +83,7 @@ pub(super) fn click(x: i32, y: i32, cw: i32, ch: i32) -> Option<Act> {
             Row::Wifi(n, _) => Some(Act::Wifi(n.clone())),
             Row::Menu(e) => menu::click(e, x, cw, a.dpi),
             Row::Detail(d) => menu::click_detail(d),
-            Row::Optional(id, ..) => Some(Act::Cmd(Cmd::PickUpdate(id.clone()))),
+            Row::Optional(cmd, ..) => Some(Act::Cmd(cmd.clone())),
             Row::Adapter(ad, _) => Some(Act::Adapter(ad.name.clone())),
             Row::Switch(_, _, op) => Some(Act::Do(*op)),
             Row::Info(..) | Row::Progress(..) | Row::Header(_) | Row::State(..) | Row::Hint(..) => None,
@@ -173,6 +173,7 @@ pub(super) unsafe fn display_or_mute(_hwnd: HWND, op: Op) {
                 set_winrust_notify_only(!on);
             }
         }
+        Op::WinRustDevChannel => toggle_dev_channel(_hwnd),
         Op::BarFlag(id) => topbar_opts::toggle_flag(id),
         Op::Terminal => {
             use winrust_common::terminal;
@@ -217,7 +218,7 @@ mod nav;
 
 pub(super) use commands::{run_cmd, sync_ui_font_row};
 pub(super) use nav::{
-    clamp_scroll, close_subview, go_home, fill, goto, net_arrived, refresh_page, start_drag, view_max,
+    clamp_scroll, close_subview, go_home, goes_back, fill, goto, net_arrived, refresh_page, start_drag, view_max,
 };
 
 #[cfg(test)]

@@ -91,7 +91,7 @@ use windows_sys::Win32::{
         Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE},
         SystemInformation::*,
     },
-    UI::{HiDpi::GetDpiForSystem, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+    UI::{HiDpi::{GetDpiForSystem, GetDpiForWindow}, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
 
@@ -99,6 +99,14 @@ use windows_sys::Win32::{
 fn start_page(arg: Option<&str>) -> Option<usize> {
     let a = arg?.trim();
     (!a.is_empty() && !a.eq_ignore_ascii_case("ms-settings:")).then(|| page_for(a))
+}
+
+/// Optional initial Installed apps search query from CLI arguments (only for the Apps page).
+fn start_app_query(start: Option<usize>, arg: Option<&str>) -> Option<String> {
+    (start == Some(APPS_PAGE))
+        .then(|| arg.map(normalize_app_query))
+        .flatten()
+        .filter(|s| !s.is_empty())
 }
 
 fn main() {
@@ -122,6 +130,9 @@ fn main() {
         };
         std::process::exit(if r.is_ok() { 0 } else { 1 });
     }
+    if args.get(1).map(String::as_str) == Some("--retry-plugin-refresh") {
+        std::process::exit(rows::run_retry_plugin_refresh_cli()); // elevated offline helper for legacy-safe retry
+    }
     if args.get(1).map(String::as_str) == Some("--fetch") {
         return winrust_common::terminal::fetch(); // the greeting of the WinRust profile of Windows Terminal
     }
@@ -136,11 +147,13 @@ fn main() {
     }
     let arg1 = args.get(1).map(String::as_str);
     let start = start_page(arg1);
+    let app_query = start_app_query(start, args.get(2).map(String::as_str));
     let class = wide("WinRustSettings");
     let apply_ver = arg1.and_then(winrust_common::install::parse_apply_uri);
-    let mini_start = mini::load() && start.is_none() && apply_ver.is_none();
-    // Share one window per desktop. An update URI must always run its own action.
-    let _home_instance = if apply_ver.is_none() {
+    let dev_action = arg1.and_then(winrust_common::install::parse_dev_uri);
+    let mini_start = mini::load() && start.is_none() && apply_ver.is_none() && dev_action.is_none();
+    // Share one window per desktop. Update URIs must always run their own action.
+    let _home_instance = if apply_ver.is_none() && dev_action.is_none() {
         use std::os::windows::io::{FromRawHandle, OwnedHandle};
         let name = wide(&format!(r"Local\WinRust.Settings.Home.{}", unsafe { GetDesktopWindow() } as usize));
         unsafe {
@@ -148,7 +161,7 @@ fn main() {
             let starting = !h.is_null() && GetLastError() == ERROR_ALREADY_EXISTS;
             let guard = (!h.is_null()).then(|| OwnedHandle::from_raw_handle(h));
             let old = FindWindowW(class.as_ptr(), null());
-            if !old.is_null() && mini::reuse(old,start) { return; }
+            if !old.is_null() && mini::reuse(old, start, app_query.as_deref()) { return; }
             if starting && old.is_null() { return; } // two quick clicks before the first window exists
             guard
         }
@@ -158,7 +171,7 @@ fn main() {
         let (mut token, mut input): (usize, windows_sys::Win32::Graphics::GdiPlus::GdiplusStartupInput) = (0, std::mem::zeroed());
         input.GdiplusVersion = 1;
         windows_sys::Win32::Graphics::GdiPlus::GdiplusStartup(&mut token, &input, null_mut()); // for the smooth rounded shapes
-        SetProcessDPIAware();
+        let _ = winrust_common::dpi::per_monitor_aware_v2();
         let dpi = GetDpiForSystem() as i32;
         // the overview takes some labels from Display and Sound; the other pages are read after the first paint
         let (pg, lay) = (pages_for(|i| start.is_none() && i < 2), display::layout()); // read before the borrow: COM calls inside can run the window procedure
@@ -177,6 +190,15 @@ fn main() {
         mini::register(hwnd);
         // Restore the large window while hidden so Mini can expand to the remembered bounds.
         SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        // GetDpiForSystem reads the primary monitor: if the window opened on another monitor with its own scale, follow it at once
+        let win_dpi = GetDpiForWindow(hwnd) as i32;
+        if win_dpi > 0 && win_dpi != dpi {
+            APP.with_borrow_mut(|a| a.dpi = win_dpi);
+            refresh_fonts();
+            // The window was centered and sized for the primary monitor's scale: fit it to this monitor at its DPI
+            let q = winrust_common::place::centered(1010 * win_dpi / 96, 740 * win_dpi / 96);
+            SetWindowPos(hwnd, null_mut(), q.x, q.y, q.w, q.h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
         let show = winrust_common::window_memory::restore(hwnd, "settings");
         if mini_start { mini::startup(hwnd, show); } else { bright::refresh(ping); }
         ShowWindow(hwnd, if mini::active() { SW_SHOW } else { show });
@@ -185,17 +207,20 @@ fn main() {
         // Win+I is handled by the bar's keyboard hook, so showing alone may not grant focus (#3417).
         winrust_common::fg::force(hwnd);
         if let Some(ver) = apply_ver {
-            let already = winrust_common::install::installed_version()
-                .and_then(|cur| winrust_common::install::parse_ver(&cur))
-                .zip(winrust_common::install::parse_ver(&ver))
-                .is_some_and(|(cur, tgt)| cur >= tgt);
-            if !already {
+            if winrust_common::install::filter_stable_release(
+                Some(ver.clone()), winrust_common::install::installed_version().as_deref(),
+                winrust_common::install::dev_wait_baseline().as_deref(), winrust_common::install::update_channel(),
+            ).is_some() {
                 run_winrust_apply(ver);
             }
         }
         if !mini::active() { overview::refresh(); bt::refresh(ping); }
         if let Some(page) = start {
             goto(hwnd, page); // reads the page fresh and starts what it needs (a Wi-Fi scan, the Bluetooth lists)
+            if dev_action.is_some() { rows::handle_dev_notice(); }
+            if let Some(q) = app_query.as_deref() {
+                apply_app_query(hwnd, q);
+            }
         }
         if !mini::active() { SetTimer(hwnd, 2, 4000, None); SetTimer(hwnd, FILL_TIMER, 10, None); }
         let mut m: MSG = std::mem::zeroed();
@@ -347,5 +372,40 @@ mod tests {
         assert_eq!((page_for("ms-settings:powersleep"), page_for("ms-settings:storagesense")), (2, 2));
         assert_eq!((start_page(None), start_page(Some("")), start_page(Some("  ")), start_page(Some("ms-settings:")), start_page(Some(" MS-Settings: "))), (None, None, None, None, None));
         assert_eq!((start_page(Some("ms-settings:display")), start_page(Some("sound"))), (Some(0), Some(1)));
+    }
+
+    #[test]
+    fn start_app_query_normalizes_and_scopes_to_apps_page() {
+        assert_eq!(start_app_query(Some(APPS_PAGE), Some("  Firefox\r\n ")).as_deref(), Some("Firefox"));
+        assert_eq!(start_app_query(Some(APPS_PAGE), Some("   ")), None);
+        assert_eq!(start_app_query(Some(0), Some("Firefox")), None);
+        assert_eq!(start_app_query(None, Some("Firefox")), None);
+        let long = "a".repeat(300);
+        assert_eq!(normalize_app_query(&long).len(), 256);
+    }
+
+    #[test]
+    fn auto_app_query_falls_back_to_full_list_only_when_unmatched() {
+        let apps = [program("Mozilla Firefox", "20250101"), program("7-Zip", "")];
+        let mut a = App { scroll: 40, armed: Some("7-Zip".into()), hover: Some(1), ..App::default() };
+        filter_apps(&mut a, "Firefox");
+        a.app_query_auto = true;
+        assert!(!fallback_unmatched_auto_query(&mut a, &apps));
+        assert_eq!(a.app_query, "firefox");
+        assert!(!a.app_query_auto);
+
+        let mut b = App { scroll: 40, armed: Some("7-Zip".into()), hover: Some(1), ..App::default() };
+        filter_apps(&mut b, "Portable Tool");
+        b.app_query_auto = true;
+        assert!(fallback_unmatched_auto_query(&mut b, &apps));
+        assert_eq!(b.app_query, "");
+        assert!(!b.app_query_auto);
+        assert_eq!((b.scroll, b.hover, b.armed), (0, None, None));
+
+        // Manual searches with no matches keep the query so "No matching apps" stays shown.
+        let mut c = App::default();
+        filter_apps(&mut c, "Portable Tool");
+        assert!(!fallback_unmatched_auto_query(&mut c, &apps));
+        assert_eq!(c.app_query, "portable tool");
     }
 }

@@ -127,3 +127,10 @@ pub(in crate::fly) unsafe fn close_pin_group(hw: HWND, commit: bool) {
     OPEN_PIN_GROUP.set(None);
     reset_start_wheel();
 }
+
+pub(in crate::fly) unsafe fn reset_caret_timer(hw: HWND) {
+    CARET_ON.set(true);
+    if !hw.is_null() {
+        SetTimer(hw, CARET_TIMER_ID, 530, None);
+    }
+}

@@ -1,7 +1,7 @@
 use super::ole_pump::pump_ole_messages;
 use std::{ffi::c_void, path::{Path, PathBuf}};
 use windows::{core::*, Win32::{Foundation::*, System::Ole::*, UI::{Shell::*, WindowsAndMessaging::*}}};
-use super::{is_portable, bg_menu::folder_bg_context_menu, clip::selection_ui, menu_util::{CMIC_MASK_ASYNCOK, CMIC_MASK_NOASYNC, QUERY_TIMEOUT_MS, MenuMessages, SHELL_MENU_BUSY, MENU_HOST_REG, MenuMessagesGuard, strip_system_zip, hide_shell_pins, insert_extra_items, MenuChoice, command_verb, shell_verb_is_read_only, invoke_shell_verb, menu_host_proc, query_shell_menu}};
+use super::{is_portable, bg_menu::folder_bg_context_menu, clip::selection_ui, menu_util::{CMIC_MASK_ASYNCOK, CMIC_MASK_NOASYNC, QUERY_TIMEOUT_MS, MenuMessages, SHELL_MENU_BUSY, MENU_HOST_REG, MenuMessagesGuard, strip_system_zip, hide_shell_pins, hide_shell_start_pins, insert_extra_items, MenuChoice, command_verb, shell_verb_is_read_only, invoke_shell_verb, menu_host_proc, query_shell_menu}};
 #[cfg(test)]
 use super::{clip::ui, menu_util::{is_plain_command, query_populated}};
 
@@ -28,6 +28,21 @@ impl MenuTarget {
     fn intercept_properties(&self) -> bool {
         match self { Self::Selection(paths) => !paths.is_empty(), Self::FolderBg(_) => true }
     }
+    fn intercept_open_with(&self) -> bool {
+        matches!(self, Self::Selection(paths) if paths.len() == 1 && paths[0].is_file())
+    }
+    fn intercept_verb(&self, verb: Option<&str>, undoable: bool, explorer_ready: bool) -> Option<MenuChoice> {
+        match verb {
+            // the shell's "properties" verb fails from this host (#1106, #2625): ours opens it
+            Some("properties") if self.intercept_properties() => Some(MenuChoice::Custom(crate::MENU_PROPERTIES)),
+            // without Explorer as the shell, Windows' "openas" spawns an invisible OpenWith.exe (#3559, #3710): use ours
+            Some("openas") if !explorer_ready && self.intercept_open_with() => Some(MenuChoice::Custom(crate::MENU_OPEN_WITH)),
+            Some("delete") if undoable => Some(MenuChoice::Delete),
+            Some("rename") if undoable => Some(MenuChoice::Rename),
+            Some("paste") if undoable => Some(MenuChoice::Paste),
+            _ => None,
+        }
+    }
     fn invoke_dir(&self) -> Option<&Path> {
         match self { Self::Selection(_) => None, Self::FolderBg(dir) => Some(dir.as_path()) }
     }
@@ -42,6 +57,7 @@ unsafe fn show_inline(hwnd: HWND, target: &MenuTarget, extra: &[(u32, &str)], pt
         query_shell_menu(&cm, menu, target.query_flags(shift))?;
         strip_system_zip(menu);
         if extra.iter().any(|&(id, _)| id == crate::MENU_PIN) { hide_shell_pins(&cm, menu); }
+        hide_shell_start_pins(&cm, menu);
         insert_extra_items(menu, extra, target.extra_at_bottom());
         if themed { popup.apply_shell_theme(); }
         let msg = if crate::menu::themed_shell_active() { cm.cast::<IContextMenu3>().ok().map(MenuMessages::Themed) } else { None };
@@ -54,15 +70,9 @@ unsafe fn show_inline(hwnd: HWND, target: &MenuTarget, extra: &[(u32, &str)], pt
             return Ok(if id == 0 { MenuChoice::Dismissed } else { MenuChoice::Custom(id as u32) });
         }
         if id > 0 {
-            if target.intercept_properties() && command_verb(&cm, id).as_deref() == Some("properties") {
-                return Ok(MenuChoice::Custom(crate::MENU_PROPERTIES));
-            }
-            let verb = if undoable { command_verb(&cm, id) } else { None };
-            match verb.as_deref() {
-                Some("delete") => return Ok(MenuChoice::Delete),
-                Some("rename") => return Ok(MenuChoice::Rename),
-                Some("paste") => return Ok(MenuChoice::Paste),
-                _ => {}
+            let verb = command_verb(&cm, id);
+            if let Some(choice) = target.intercept_verb(verb.as_deref(), undoable, winrust_common::settings::explorer_ready()) {
+                return Ok(choice);
             }
             invoke_shell_verb(&cm, hwnd, id, pt, CMIC_MASK_ASYNCOK, target.invoke_dir())?;
             let mutates = undoable && !verb.as_deref().is_some_and(shell_verb_is_read_only);
@@ -210,6 +220,7 @@ pub(super) fn show_target(h: *mut c_void, target: MenuTarget, extra: &[(u32, &st
 
             strip_system_zip(menu);
             if extra_owned.iter().any(|&(id, _)| id == crate::MENU_PIN) { hide_shell_pins(&cm, menu); }
+            hide_shell_start_pins(&cm, menu);
             insert_extra_items(menu, &extra_owned, target.extra_at_bottom());
             if themed { popup.apply_shell_theme(); }
             let msg = if crate::menu::themed_shell_active() { cm.cast::<IContextMenu3>().ok().map(MenuMessages::Themed) } else { None };
@@ -228,19 +239,8 @@ pub(super) fn show_target(h: *mut c_void, target: MenuTarget, extra: &[(u32, &st
                 signal(Ok(if id == 0 { MenuChoice::Dismissed } else { MenuChoice::Custom(id as u32) }));
                 return;
             }
-            // the shell's "properties" verb fails from this host (the bin #1106, the desktop, folder windows #2625): ours opens it
-            if target.intercept_properties() && command_verb(&cm, id).as_deref() == Some("properties") {
-                signal(Ok(MenuChoice::Custom(crate::MENU_PROPERTIES)));
-                return;
-            }
-            let verb = if undoable { command_verb(&cm, id) } else { None };
-            let intercepted = match verb.as_deref() {
-                Some("delete") => Some(MenuChoice::Delete),
-                Some("rename") => Some(MenuChoice::Rename),
-                Some("paste") => Some(MenuChoice::Paste),
-                _ => None,
-            };
-            if let Some(choice) = intercepted {
+            let verb = command_verb(&cm, id);
+            if let Some(choice) = target.intercept_verb(verb.as_deref(), undoable, winrust_common::settings::explorer_ready()) {
                 if !desktop && GetForegroundWindow() == host {
                     let _ = SetForegroundWindow(HWND(main_raw as *mut c_void));
                 }
@@ -342,6 +342,23 @@ mod menu_hang_tests {
         assert!(!is_plain_command(MFT_OWNERDRAW.0, false, 42));
         assert!(!is_plain_command(MFT_STRING.0, false, 0));
         assert!(!is_plain_command(MFT_STRING.0, false, 0x9001));
+    }
+
+    #[test]
+    fn open_with_interception_only_applies_to_single_files() {
+        let dir = std::env::temp_dir().join(format!("rx-openwith-target-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("clip.mp4");
+        std::fs::write(&file, b"video").unwrap();
+        let single = MenuTarget::Selection(vec![file.clone()]);
+        assert!(matches!(single.intercept_verb(Some("openas"), true, false), Some(MenuChoice::Custom(id)) if id == crate::MENU_OPEN_WITH));
+        assert!(single.intercept_verb(Some("openas"), true, true).is_none());
+        assert!(MenuTarget::Selection(vec![file.clone(), file.clone()]).intercept_verb(Some("openas"), true, false).is_none());
+        assert!(MenuTarget::Selection(vec![dir.clone()]).intercept_verb(Some("openas"), true, false).is_none());
+        assert!(MenuTarget::Selection(vec![]).intercept_verb(Some("openas"), true, false).is_none());
+        assert!(MenuTarget::FolderBg(dir.clone()).intercept_verb(Some("openas"), true, false).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -130,6 +130,7 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
         for row in rows.iter_mut().filter(|r| r.dir && !r.hdr) { row.size = SIZE_UNKNOWN; }
     }
     let groups = if home_page { home::group_titles() } else { group_titles(&rows, by) };
+    let _frozen = (!same && !desk()).then(|| ui::freeze(h)).flatten(); // another folder comes up in one piece
     let mut hidden = if grouped_icons || list_mode { vec![] } else { insert_headers(&mut rows, &groups, &collapsed) };
     SEEN_CHANGE.set(seen);
     if !desk() { before_load(same); }
@@ -184,6 +185,7 @@ pub(super) fn load_rows(h: HWND, dir: PathBuf, seen: Option<std::time::SystemTim
     notify_shell_if_needed(network_refresh, &dir, || shellwin::navigated(h as isize, &dir));
     if !desk() { list_view(list, this_pc(&dir)); if !thumbs { unsafe { ui::measure_columns(main_list, same) }; } ui::place_edit(tab); }
     tab_text(tab, active, &label(&dir), false);
+    ui::nav_follow();
     ui::nav_dirty(); // the pane highlights where we are
     if desk() {
         put(list, LVM_DELETEALLITEMS, 0, 0);

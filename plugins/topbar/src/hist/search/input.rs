@@ -2,7 +2,7 @@
 use super::*;
 use super::edit::{focus, retype};
 use crate::hist::layout::*;
-use crate::hist::panel::{close_panel, ensure_visible, paste_index, resize_and_repaint};
+use crate::hist::panel::{close_panel, ensure_visible, paste_index};
 use crate::hist::store::remove;
 
 pub(in crate::hist) unsafe fn on_key(hw: HWND, vk: u16, lp: isize) {
@@ -90,8 +90,7 @@ pub(in crate::hist) unsafe fn on_key(hw: HWND, vk: u16, lp: isize) {
         }
         VK_DELETE if len > 0 => {
             if let Some(s) = PANEL.with_borrow(|p| p.as_ref().map(|st| st.sel)).and_then(real) {
-                HIST.with_borrow_mut(|v| remove(v, s));
-                resize_and_repaint(hw);
+                crate::hist::wnd::edit(hw, |v| remove(v, s));
             }
         }
         _ => {} // nothing on show to go to

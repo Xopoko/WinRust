@@ -1,7 +1,7 @@
 //! The desktop rename box: how its text is laid out and drawn.
 
 use super::*;
-use super::font::{desktop_logfont, wrap_lines_ranges, WrapLine};
+use super::font::{desktop_logfont_for_dpi, wrap_lines_ranges, WrapLine};
 use std::{mem::size_of, ptr};
 
 pub(super) struct EditLayout { pub lines: Vec<WrapLine>, pub widths: Vec<i32>, pub line_h: i32 }
@@ -36,7 +36,7 @@ unsafe fn layout_edit_text_dc(hdc: HDC, text: &str, max_w: i32) -> EditLayout {
 unsafe fn with_edit_dc<T>(draw: impl FnOnce(HDC) -> T) -> Option<T> {
     let hdc = CreateCompatibleDC(ptr::null_mut());
     if hdc.is_null() { return None; }
-    let hfont = CreateFontIndirectW(&desktop_logfont());
+    let hfont = CreateFontIndirectW(&desktop_logfont_for_dpi(super::rename::anchor_dpi()));
     if hfont.is_null() { DeleteDC(hdc); return None; }
     let old_font = SelectObject(hdc, hfont as HGDIOBJ);
     let result = draw(hdc);
@@ -109,7 +109,7 @@ pub(super) unsafe fn draw_edit_text(g: *mut GpGraphics, s: &str, r: RECT, sel_st
     let max_w = (r.right - r.left - pad_x * 2).max(24);
     let hdc = CreateCompatibleDC(ptr::null_mut());
     if hdc.is_null() { return; }
-    let hfont = CreateFontIndirectW(&super::font::desktop_logfont());
+    let hfont = CreateFontIndirectW(&desktop_logfont_for_dpi(super::rename::anchor_dpi()));
     if hfont.is_null() { DeleteDC(hdc); return; }
     let old_font = SelectObject(hdc, hfont as HGDIOBJ);
     let layout = layout_edit_text_dc(hdc, s, max_w);

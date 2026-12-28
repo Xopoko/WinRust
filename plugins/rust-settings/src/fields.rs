@@ -29,6 +29,43 @@ pub(super) unsafe fn open_app_search(hwnd: HWND) {
 
 pub(super) static EDIT_PROC: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
+thread_local! {
+    static SETTING_APP_SEARCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct SearchGuard(bool);
+impl Drop for SearchGuard {
+    fn drop(&mut self) { SETTING_APP_SEARCH.set(self.0); }
+}
+
+pub(crate) fn setting_app_search() -> bool { SETTING_APP_SEARCH.get() }
+
+/// Updates the Apps search box text without triggering a user-edit `EN_CHANGE` cycle.
+pub(crate) unsafe fn set_app_search_text(hwnd: HWND, text: &str) {
+    unsafe {
+        let ed = GetDlgItem(hwnd, APP_SEARCH);
+        if ed.is_null() { return; }
+        let _guard = SearchGuard(SETTING_APP_SEARCH.replace(true));
+        SetWindowTextW(ed, wide(text).as_ptr());
+        let n = text.encode_utf16().count();
+        SendMessageW(ed, EM_SETSEL, n, n as isize);
+    }
+}
+
+/// Pre-fills the Installed apps search box from a CLI or reopen request and refreshes the page.
+pub(crate) unsafe fn apply_app_query(hwnd: HWND, query: &str) {
+    let q = normalize_app_query(query);
+    if q.is_empty() { return; }
+    APP.with_borrow_mut(|a| {
+        filter_apps(a, &q);
+        a.app_query_auto = true;
+    });
+    unsafe {
+        set_app_search_text(hwnd, &q);
+        refresh_page(hwnd);
+    }
+}
+
 /// Ctrl without Alt: AltGr is Ctrl+Alt and types letters.
 fn ctrl() -> bool { unsafe { GetKeyState(VK_CONTROL as i32) < 0 && GetKeyState(VK_MENU as i32) >= 0 } }
 
@@ -71,6 +108,31 @@ pub(super) unsafe extern "system" fn edit_proc(h: HWND, msg: u32, wp: WPARAM, lp
                     return result;
                 }
                 CallWindowProcW(original, h, msg, wp, lp)
+            }
+        }
+    }
+}
+
+/// Moves the edit fields (the prompt's field, the Apps search and the sidebar search) to where the layout at `dpi` draws them.
+pub(crate) unsafe fn place_edits(hwnd: HWND, dpi: i32) {
+    unsafe {
+        let ed = APP.with_borrow(|a| a.edit);
+        let search = GetDlgItem(hwnd, APP_SEARCH);
+        let nav = GetDlgItem(hwnd, sidebar::NAV_SEARCH);
+        if ed != 0 || !search.is_null() || !nav.is_null() {
+            let mut rc: RECT = std::mem::zeroed();
+            GetClientRect(hwnd, &mut rc);
+            if ed != 0 {
+                let e = bar(rc.right, rc.bottom, dpi).1;
+                MoveWindow(ed as HWND, e.left, e.top, e.right - e.left, e.bottom - e.top, 1);
+            }
+            if !search.is_null() {
+                let e = search_rect(rc.right, dpi).1;
+                MoveWindow(search, e.left, e.top, e.right - e.left, e.bottom - e.top, 1);
+            }
+            if !nav.is_null() {
+                let e = sidebar::field(dpi);
+                MoveWindow(nav, e.left, e.top, e.right - e.left, e.bottom - e.top, 1);
             }
         }
     }
