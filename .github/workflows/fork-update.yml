@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
+    inputs:
+      resolution:
+        description: 'Optional full SHA of a two-parent merge on sync-review/<sha>'
+        required: false
+        type: string
   push:
     branches: [main]
     paths-ignore:
@@ -31,7 +36,12 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Test the merge and publication guards
+        run: python3 scripts/fork/test_candidate.py
       - id: merge
+        env:
+          RESOLUTION: ${{ inputs.resolution }}
+          PUSH_BASE: ${{ github.event.before }}
         run: |
           export MERGE_DATE=$(date -u +%FT%TZ)
           echo "date=$MERGE_DATE" >> "$GITHUB_OUTPUT"
@@ -103,4 +113,5 @@ jobs:
           EXPECTED_SOURCE: ${{ needs.plan.outputs.source }}
           EXPECTED_COMMIT: ${{ needs.plan.outputs.candidate }}
           MERGE_DATE: ${{ needs.plan.outputs.date }}
+          RESOLUTION: ${{ inputs.resolution }}
         run: bash scripts/fork/candidate.sh publish

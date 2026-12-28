@@ -12,9 +12,31 @@ if [[ $mode == publish && "$source" != "$EXPECTED_SOURCE" ]]; then
     source=$EXPECTED_SOURCE
 fi
 
-if git merge-base --is-ancestor "$source" "$base"; then
+protected=(.github/workflows scripts/fork scripts/sync-upstream.ps1)
+if [[ -n ${RESOLUTION:-} ]]; then
+    # Validate in BOTH jobs. The write job never executes candidate code.
+    [[ $GITHUB_EVENT_NAME == workflow_dispatch && $GITHUB_ACTOR == Xopoko ]]
+    [[ $RESOLUTION =~ ^[0-9a-f]{40}$ ]]
+    git fetch --quiet --no-tags origin "refs/heads/sync-review/$RESOLUTION"
+    candidate=$(git rev-parse FETCH_HEAD)
+    [[ $candidate == "$RESOLUTION" ]]
+    read -r first second extra <<< "$(git show -s --format=%P "$candidate")"
+    [[ $first == "$base" && -n $second && -z $extra ]]
+    # It is OK if upstream advanced while the conflict was being resolved.
+    git merge-base --is-ancestor "$second" "$source"
+    if git merge-base --is-ancestor "$second" "$base"; then
+        echo 'This source revision was already merged.' >&2
+        exit 1
+    fi
+    source=$second
+    git diff --exit-code --name-only "$base" "$candidate" -- "${protected[@]}"
+    # Reject newly introduced conflict markers regardless of upstream whitespace.
+    git -c core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab diff --check "$base" "$candidate"
+elif git merge-base --is-ancestor "$source" "$base"; then
     if [[ $mode == publish ]]; then exit 1; fi
-    if [[ $GITHUB_EVENT_NAME == schedule ]]; then
+    if [[ $GITHUB_EVENT_NAME == schedule ]] ||
+        { [[ $GITHUB_EVENT_NAME == push && ${PUSH_BASE:-} =~ ^[0-9a-f]{40}$ ]] &&
+          git diff --quiet "$PUSH_BASE" "$base" -- . ':(exclude).github/workflows' ':(exclude)scripts/fork' ':(exclude)docs'; }; then
         echo 'Already up to date.' >> "$GITHUB_STEP_SUMMARY"
         exit 0
     fi
@@ -30,7 +52,7 @@ else
     # Keep the fork's automation under local control. Never grant a source update
     # permission to alter workflows, the synchronizer or the update client.
     git read-tree "$tree"
-    git restore --source="$base" --staged -- .github/workflows scripts/fork scripts/sync-upstream.ps1
+    git restore --source="$base" --staged -- "${protected[@]}"
     tree=$(git write-tree)
     export GIT_AUTHOR_NAME=Xopoko GIT_COMMITTER_NAME=Xopoko
     export GIT_AUTHOR_EMAIL=Xopoko@users.noreply.github.com GIT_COMMITTER_EMAIL=Xopoko@users.noreply.github.com

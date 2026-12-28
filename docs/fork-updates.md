@@ -5,7 +5,25 @@
 - A clean merge keeps both parents. The fork retains its workflows, update client and sync scripts. A conflict stops the run before publication.
 - Separate Windows runners test the candidate and build the nine components of this installation. They have no repository write permission. Only a successful run can publish its merge. Publication re-creates the tested commit, checks the current branch tip and never forces a push.
 - The x64 artifact lasts 30 days. It contains the nine executables, without the upstream installer. The client accepts only the expected repository, workflow, branch and event. It checks commit ancestry, archive digest, size, file names and Defender results.
-- Source updates leave the local checkout alone. Use `git pull --ff-only origin main` from a clean checkout to pick up the published changes. If a scheduled merge fails, resolve the overlap manually, test it and push the resolution. A failed run links to the failing job.
+- Source updates leave the local checkout alone. Use `git pull --ff-only origin main` from a clean checkout to pick up the published changes. A failed run links to the failing job.
+
+## Checking a resolved conflict
+
+Start from the current `origin/main` in a separate worktree. Merge `upstream/main` with `git merge --no-ff --no-commit`. Inspect the base and both sides of each conflict. Keep the fork's workflows and update scripts exactly as they were on the first parent. Review the complete staged diff and make one merge commit with both parents. Run the relevant tests before submitting.
+
+From that worktree, submit the merge for validation on the fork.
+
+```powershell
+$sha = git rev-parse HEAD
+git push origin "${sha}:refs/heads/sync-review/$sha"
+if ($LASTEXITCODE -eq 0) {
+    gh workflow run fork-update.yml -R Xopoko/WinRust --ref main -f "resolution=$sha"
+}
+```
+
+Only the fork owner can submit a resolution. The workflow verifies the branch, both parents and protected files, builds the exact commit and runs the Windows tests. Publication checks the commit and the tip of main again. If main advanced, redo the merge from the new tip. For a failed build, make a corrected two-parent merge and submit its new SHA. After confirming publication, remove only the temporary branch created for that check.
+
+Run `python3 scripts/fork/test_candidate.py` with Git and Bash to exercise the publication checks against disposable local repositories.
 
 ## Desktop checker
 
