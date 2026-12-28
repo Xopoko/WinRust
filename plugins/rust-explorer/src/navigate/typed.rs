@@ -69,8 +69,11 @@ mod tests {
 
     #[test]
     fn shell_names_give_their_folder() {
+        // SHParseDisplayName needs a COM apartment even on an isolated test thread.
+        let _com = unsafe { crate::actions::ComGuard::init_sta() };
         let windows = env::var("windir").unwrap(); // the shell and the variable may spell its case differently
-        assert!(typed_path("shell:Windows", Path::new(r"C:\")).to_string_lossy().eq_ignore_ascii_case(&windows));
+        let found = typed_path("shell:Windows", Path::new(r"C:\"));
+        assert!(found.to_string_lossy().eq_ignore_ascii_case(&windows), "{found:?} vs {windows:?}");
         assert_eq!(typed_path("shell:ControlPanelFolder", Path::new(r"C:\")), PathBuf::from("shell:ControlPanelFolder"));
     }
 }
