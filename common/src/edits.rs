@@ -1,5 +1,6 @@
 //! What a plain text field of Windows (`EDIT`) does not do by itself.
 pub mod words;
+pub mod menu;
 
 use std::cell::Cell;
 use windows_sys::Win32::{
