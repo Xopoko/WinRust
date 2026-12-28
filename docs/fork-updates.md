@@ -9,6 +9,8 @@
 
 ## Checking a resolved conflict
 
+Only an actual Git conflict produces the `Upstream merge conflict` annotation. Its message identifies the two commit hashes. On a PC with an optional, separately registered, limited task named `WinRust Fork Conflict`, the checker verifies the failed plan, the run's source and the current fork tip. It then writes the two hashes and the run ID to `merge-request.json` in the local client directory and starts the task on demand. A check with `-CheckOnly` never starts it. Network failures, build errors and failed tests do not emit the conflict signal.
+
 Start from the current `origin/main` in a separate worktree. Merge `upstream/main` with `git merge --no-ff --no-commit`. Inspect the base and both sides of each conflict. Keep the fork's workflows and update scripts exactly as they were on the first parent. Review the complete staged diff and make one merge commit with both parents. Run the relevant tests before submitting.
 
 From that worktree, submit the merge for validation on the fork.

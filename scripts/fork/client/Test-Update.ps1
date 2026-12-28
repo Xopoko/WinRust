@@ -26,12 +26,16 @@ $comparison = @{
     status='ahead'; total_commits=1; files=@(@{filename='plugins/topbar/src/main.rs'})
     commits=@(@{parents=@(@{sha=$installed}); commit=@{message='Update the editor'}})
 }
+$plan = @{name='plan'; conclusion='failure'; check_run_url='https://api.github.com/repos/Xopoko/WinRust/check-runs/51'}
+$annotation = @{annotation_level='failure'; title='Upstream merge conflict'; message="$installed $candidate"}
 function Get-GitHubData([string]$Endpoint) {
     switch ($Endpoint) {
         'branches/main' { @{commit=@{sha=$main}} }
         'actions/workflows/fork-update.yml/runs?branch=main&per_page=20' { @{workflow_runs=@($run)} }
         'actions/artifacts?per_page=100' { @{artifacts=@($artifact)} }
         'actions/runs/47' { $run }
+        'actions/runs/47/jobs' { @{jobs=@($plan)} }
+        'check-runs/51/annotations' { $annotation }
         "git/commits/$candidate" { @{parents=@(@{sha=$installed},@{sha='4'*40})} }
         "compare/$candidate...$main" { @{status=$ancestry} }
         "compare/$installed...$candidate" { $comparison }
@@ -46,6 +50,16 @@ Assert-True ($null -eq (Find-Update $installed).Update) 'Unpublished branch'
 $ancestry = 'ahead'
 $run.conclusion = 'failure'
 Assert-True ($null -eq (Find-Update $installed).Update) 'Failed test suite'
+Assert-True ((Get-MergeConflict 47 $installed).source -ceq $candidate) 'Conflict with exact parents'
+Assert-True ($null -eq (Get-MergeConflict 47 $main)) 'Stale failure'
+$annotation.title = 'Git fetch failed'
+Assert-True ($null -eq (Get-MergeConflict 47 $installed)) 'Unrelated failure'
+$annotation.title = 'Upstream merge conflict'
+$plan.conclusion = 'success'
+Assert-True ($null -eq (Get-MergeConflict 47 $installed)) 'Windows test failure'
+$plan.conclusion = 'failure'
+$run.event = 'pull_request'
+Assert-True ($null -eq (Get-MergeConflict 47 $installed)) 'Untrusted run'
 $run.conclusion = 'success'
 $run.event = 'pull_request'
 Assert-True ($null -eq (Find-Update $installed).Update) 'Pull request artifact'

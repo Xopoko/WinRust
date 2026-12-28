@@ -43,12 +43,18 @@ elif git merge-base --is-ancestor "$source" "$base"; then
     candidate=$base
 else
     # Conflicts fail before a ref or any working file is changed.
-    if ! git merge-tree --write-tree "$base" "$source" > "$RUNNER_TEMP/merge.txt"; then
+    if git merge-tree --write-tree "$base" "$source" > "$RUNNER_TEMP/merge.txt"; then
+        tree=$(head -n 1 "$RUNNER_TEMP/merge.txt")
+    else
+        result=$?
+        # Only exit 1 denotes actual conflicts. Do not signal a repair on Git or network errors.
+        if [[ $result == 1 ]]; then
+            echo "::error title=Upstream merge conflict::$base $source"
+            echo 'Merge conflicts require review. The fork is unchanged.' >> "$GITHUB_STEP_SUMMARY"
+        fi
         cat "$RUNNER_TEMP/merge.txt" >&2
-        echo 'Merge conflicts require review. The fork is unchanged.' >> "$GITHUB_STEP_SUMMARY"
-        exit 1
+        exit "$result"
     fi
-    tree=$(head -n 1 "$RUNNER_TEMP/merge.txt")
     # Keep the fork's automation under local control. Never grant a source update
     # permission to alter workflows, the synchronizer or the update client.
     git read-tree "$tree"

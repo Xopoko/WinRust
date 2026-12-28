@@ -23,6 +23,27 @@ function Show-Notice([string]$Title, [string]$Description) {
     $null = Show-ForkPrompt -Title $Title -Description $Description -Action 'Закрыть' -Manual:$Manual
 }
 
+function Start-ConflictCheck($Result) {
+    # Optional on-demand task registered separately by the desktop user.
+    $task = Get-ScheduledTask -TaskPath '\' -TaskName 'WinRust Fork Conflict' -ErrorAction SilentlyContinue
+    if (!$task -or $task.Principal.RunLevel -ne 'Limited' -or !$task.Settings.Enabled) { return $false }
+    $eventInfo = Get-MergeConflict $Result.Failure $Result.Main
+    if (!$eventInfo) { return $false }
+    $request = Join-Path $Data 'merge-request.json'
+    $key = "$($eventInfo.base)-$($eventInfo.source)"
+    $reply = Join-Path $Data 'merge-result.json'
+    if (Test-Path -LiteralPath $reply) {
+        $last = Get-Content -Raw -LiteralPath $reply | ConvertFrom-Json
+        if ($last.key -ceq $key -and $last.status -eq 'review') { return $false }
+    }
+    if ($task.State -ne 'Running') {
+        Write-LocalJson $request $eventInfo
+        Start-ScheduledTask -InputObject $task
+        Write-UpdateLog "Sent conflict $key for review."
+    }
+    return $true
+}
+
 function Invoke-UpdateCheck {
     $state = Get-Content -LiteralPath $StatePath -Raw | ConvertFrom-Json -AsHashtable
     Restore-InterruptedUpdate $state
@@ -37,6 +58,10 @@ function Invoke-UpdateCheck {
     Write-LocalJson $StatePath $state
     Write-UpdateLog "Checked $installed against $($result.Main). Candidate $($update.Sha). Failed run $($result.Failure)."
     if ($CheckOnly) { return }
+    if ($result.Failure -and (Start-ConflictCheck $result)) {
+        if ($Manual) { Show-Notice 'Проверяем конфликт' 'При объединении изменений возник конфликт. Текущая версия остаётся на месте.' }
+        if (!$update) { return }
+    }
     if (!$update) {
         if ($result.Failure) {
             if ($Manual -or $now -ge $state.WarnAfter) {

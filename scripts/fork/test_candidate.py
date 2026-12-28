@@ -74,6 +74,7 @@ class CandidateTest(unittest.TestCase):
             capture_output=True, text=True, timeout=30
         )
         self.assertEqual(result.returncode == 0, ok, result.stderr + result.stdout)
+        self.report = result.stdout
         if not output.exists():
             return {}
         return dict(line.split("=", 1) for line in output.read_text().splitlines())
@@ -100,11 +101,13 @@ class CandidateTest(unittest.TestCase):
     def test_conflict_requires_an_exact_tested_resolution(self):
         self.upstream()
         self.run_script(ok=False)
+        self.assertIn(f"::error title=Upstream merge conflict::{self.base} {self.incoming}", self.report)
         sha = self.propose()
         self.assertEqual(self.run_script(), {"source": self.incoming, "candidate": sha})
         self.assertEqual(self.published(), self.base)
         self.env["EXPECTED_COMMIT"] = "0" * 40
         self.run_script("publish", ok=False)
+        self.assertNotIn("Upstream merge conflict", self.report)
         self.assertEqual(self.published(), self.base)
         self.env["EXPECTED_COMMIT"] = sha
         self.run_script("publish")

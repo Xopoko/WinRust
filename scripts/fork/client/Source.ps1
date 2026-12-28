@@ -48,6 +48,25 @@ function Test-EligibleRun($Run) {
         $Run.status -eq 'completed' -and $Run.conclusion -eq 'success'
 }
 
+function Get-MergeConflict([long]$RunId, [string]$Main) {
+    if (!$RunId -or $Main -cnotmatch '^[a-f0-9]{40}$') { return }
+    $run = Get-GitHubData "actions/runs/$RunId"
+    if ($run.path -ne $Workflow -or $run.repository.full_name -ne $Repo -or
+        $run.head_repository.full_name -ne $Repo -or $run.head_branch -ne 'main' -or
+        $run.head_sha -cne $Main -or $run.status -ne 'completed' -or $run.conclusion -ne 'failure' -or
+        $run.event -notin 'schedule','push','workflow_dispatch') { return }
+    $plan = @((Get-GitHubData "actions/runs/$RunId/jobs").jobs |
+        Where-Object { $_.name -eq 'plan' -and $_.conclusion -eq 'failure' })
+    if ($plan.Count -ne 1 -or $plan[0].check_run_url -cnotmatch '/check-runs/([0-9]+)$') { return }
+    $checkId = [long]$Matches[1]
+    foreach ($note in (Get-GitHubData "check-runs/$checkId/annotations")) {
+        if ($note.annotation_level -eq 'failure' -and $note.title -ceq 'Upstream merge conflict' -and
+            $note.message -cmatch "^$Main ([0-9a-f]{40})$") {
+            return @{ run=$RunId; base=$Main; source=$Matches[1] }
+        }
+    }
+}
+
 function Test-CodeChange($Comparison) {
     if ($Comparison.status -ne 'ahead') { return $false }
     # The compare endpoint caps the file list at 300.
