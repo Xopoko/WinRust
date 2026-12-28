@@ -19,7 +19,7 @@ pub(super) fn reset() {
 }
 
 pub(super) fn menu_active() -> bool {
-    MENU.get() || group_rename_menu_active()
+    MENU.get() || group_rename_menu_active() || ime::menu::active()
 }
 
 pub(super) fn focus_reminder() { FOCUSED.set(true); }
