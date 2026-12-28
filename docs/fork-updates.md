@@ -29,6 +29,8 @@ Run `python3 scripts/fork/test_candidate.py` with Git and Bash to exercise the p
 
 ## Desktop checker
 
+The repository variable `FORK_AUTO_UPDATE=off` pauses scheduled synchronization. Set it to `on` to resume. Manual runs and checks on pushes stay available.
+
 The checker requires an existing matching nine-component installation, PowerShell 7, GitHub CLI signed in to github.com, .NET Framework 4 and Microsoft Defender. Register from a reviewed checkout in a regular PowerShell 7 session. Supply the actual 40-character commit of the installed binaries. Registration records the current file hashes on first use.
 
 ```powershell

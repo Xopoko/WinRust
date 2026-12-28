@@ -23,7 +23,9 @@ concurrency:
 
 jobs:
   plan:
-    if: github.repository == 'Xopoko/WinRust' && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'Xopoko/WinRust' && github.ref == 'refs/heads/main' &&
+      (github.event_name != 'schedule' || vars.FORK_AUTO_UPDATE != 'off')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
