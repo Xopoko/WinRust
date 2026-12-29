@@ -120,7 +120,7 @@ pub(super) unsafe fn on_mouse(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kin
                 }
             } else if k == Kind::Start {
                 // Search is painted by Start itself. No edit control takes focus when the user clicks the field.
-                if GetActiveWindow() == hw && GetFocus().is_null() { SetFocus(hw); }
+                if needs_focus_on_start_click(GetFocus(), hw, PREVIEW.load(Relaxed)) { crate::force_fg(hw); }
                 ime::pointer::press(hw, x, y, wp, msg == WM_LBUTTONDBLCLK);
             }
             if FLY.get().is_some() {
@@ -131,6 +131,7 @@ pub(super) unsafe fn on_mouse(hw: HWND, msg: u32, wp: WPARAM, lp: LPARAM, k: Kin
         WM_RBUTTONUP => {
             match (k, act_at(k, x, y)) {
                 (Kind::Start, None) if ime::pointer::inside(x, y) => ime::pointer::context(hw, x, y),
+                (Kind::Mixer, _) => mixer::context::show(hw, x, y),
                 (Kind::Start, Some((_, Act::App(i)))) => app_menu(hw, i, x, y),
                 (Kind::Start, Some((_, Act::Fav(ai)))) => app_menu_of(hw, ai, x, y), // a tile has the menu of its app
                 (Kind::Start, Some((_, Act::PinItem(idx)))) => {
